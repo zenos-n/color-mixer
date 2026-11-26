@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Color Compare
+Comment=Compare SDR and HDR image previews between displays
+Exec=color-compare
+Icon=preferences-color-symbolic
+Terminal=false
+Categories=Graphics;Settings;
+StartupNotify=true

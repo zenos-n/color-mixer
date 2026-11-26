@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Color Mixer
+Comment=Tune SDR brightness and color separately for each HDR display
+Exec=color-mixer
+Icon=preferences-color-symbolic
+Terminal=false
+Categories=Graphics;Settings;
+StartupNotify=true

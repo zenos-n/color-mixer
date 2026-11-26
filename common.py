@@ -18,7 +18,7 @@ SPECS=[
  ('Red gain','Linear red channel',.5,1.5,.01,1),
  ('Green gain','Linear green channel',.5,1.5,.01,1),
  ('Blue gain','Linear blue channel',.5,1.5,.01,1),
- ('SDR White','Reference white · follows desktop brightness',80,400,.01,203),
+ ('SDR White','Base reference white · custom brightness curve overrides this',80,400,.01,203),
  ('Hue','Shift all colors',-45,45,.01,0),
 ]
 COLORS=('Red','Yellow','Green','Cyan','Blue','Magenta')

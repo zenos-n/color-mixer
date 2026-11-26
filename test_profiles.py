@@ -1,6 +1,7 @@
 import unittest
 from common import DEFAULTS,DEFAULT_MIXER,checked,checked_mixer,replace_profile
 from backend import parse_monitors
+from curve import checked_curve,at_percent
 
 class Profiles(unittest.TestCase):
  def test_validation(self):
@@ -16,6 +17,13 @@ class Profiles(unittest.TestCase):
   new=(*a,[1]+DEFAULTS[1:])
   self.assertEqual(replace_profile(entries,a,new),[entries[1],new])
   self.assertEqual(replace_profile(entries,a,None),[entries[1]])
+ def test_curve(self):
+  points=[10,50,100,200,400]
+  self.assertIsNone(checked_curve(None))
+  self.assertEqual(checked_curve(points),points)
+  self.assertEqual(at_percent(points,12.5),30)
+  for values in [[10,50,49,200,400],[0,50,100,200,400],[10,50,100,200,float('nan')],[1]*4]:
+   with self.assertRaises(ValueError):checked_curve(values)
  def test_active_monitors(self):
   a=('DP-1','AAA','A','001');b=('DP-2','BBB','B','002')
   state=(1,[(a,[],{'color-mode':1}),(b,[],{})],[(0,0,1,0,True,[a],{})],{})

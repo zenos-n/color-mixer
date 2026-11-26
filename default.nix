@@ -4,7 +4,7 @@ let
   python = pkgs.python3.withPackages (ps: with ps; [ pygobject3 pycairo pillow ]);
 in pkgs.stdenv.mkDerivation {
   pname = "color-mixer";
-  version = "0.1.0";
+  version = "0.2.0";
   src = lib.cleanSourceWith {
     src = ./.;
     filter = path: type:

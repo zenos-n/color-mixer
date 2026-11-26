@@ -4,6 +4,7 @@ import concurrent.futures,json,os,shlex,shutil,signal,sys,tempfile
 from pathlib import Path
 from common import *
 from backend import settings_schema,parse_monitors
+from curve import CurveEditor,CURVE_KEY,checked_curve
 
 class Live(Adw.Application):
  def __init__(self,monitors=None):
@@ -11,6 +12,7 @@ class Live(Adw.Application):
   self.fixture_monitors=monitors;self.pending=0;self.syncing=False;self.target=None
   self.originals={};self.drafts={};self.kept=set();self.mirror=None;self.shortcut=None
   self.pool=concurrent.futures.ThreadPoolExecutor(max_workers=1);self.closing=False;self.dirty=False;self.saving=False;self.close_after_save=False
+  self.show_curve_when_ready="--brightness-curve" in sys.argv
   self.started=False;self.controls=[];self.mixer_controls=[];self.reference_windows=[];self.reference_generation=0
   for name,callback in [('toggle-panel',self.toggle_panel),('start-mirror',self.start_mirror),('show-sheet',self.show_sheet),('open-image',self.open_image)]:
    action=Gio.SimpleAction.new(name,None);action.connect('activate',lambda *_args,cb=callback:cb());self.add_action(action)
@@ -19,7 +21,7 @@ class Live(Adw.Application):
   if self.started:self.window.present();return
   self.started=True
   Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
-  self.window=Adw.ApplicationWindow(application=self,title='Color Mixer',default_width=570,default_height=780)
+  self.window=Adw.ApplicationWindow(application=self,title='Color Mixer',default_width=760,default_height=780)
   self.toast=Adw.ToastOverlay();self.window.set_content(self.toast)
   self.toolbar=Adw.ToolbarView();self.toast.set_child(self.toolbar)
   self.header=Adw.HeaderBar();self.toolbar.add_top_bar(self.header)
@@ -43,7 +45,7 @@ class Live(Adw.Application):
   if error or not schema.has_key(KEY) or not schema.has_key(MIXER_KEY):
    self.status.set_label(error or 'The running GNOME compositor needs the optional SDR grading and six-color mixer patches.')
    return False
-  self.settings=Gio.Settings.new_full(schema,None,None);self.settings.delay()
+  self.settings=Gio.Settings.new_full(schema,None,None);self.settings.delay();self.has_curve=schema.has_key(CURVE_KEY);self.curve_values=None
   self.build_controls();self.install_shortcut()
   if self.fixture_monitors is not None:self.set_monitors(self.fixture_monitors)
   else:
@@ -68,16 +70,19 @@ class Live(Adw.Application):
   self.reference_row.connect('notify::selected',lambda row,*_:self.set_reference(row.get_selected()) if not self.syncing else None)
   displays.add(self.reference_row);box.append(displays)
   self.pages=Adw.ViewStack(vexpand=True)
-  for name,title,icon in [('global','Global','preferences-system-symbolic'),('mixer','Color Mixer','applications-graphics-symbolic')]:
+  for name,title,icon in [('global','Global','preferences-system-symbolic'),('mixer','Color Mixer','applications-graphics-symbolic'),('curve','Brightness Curve','display-brightness-symbolic')]:
    scroll=Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
    page=Adw.PreferencesPage();scroll.set_child(page)
    self.pages.add_titled(scroll,name,title).set_icon_name(icon)
    if name=='global':
     self.global_group=Adw.PreferencesGroup(title='SDR Appearance',description='These controls affect eligible SDR content on the selected HDR display. Native HDR bypasses the grade. Use SDR White and Gamma to match desktop brightness between monitors.')
     page.add(self.global_group)
-   else:
+   elif name=='mixer':
     self.mixer_group=Adw.PreferencesGroup(title='Six-Color Mixer',description='Neighboring colors blend smoothly; neutral grays are protected.')
     page.add(self.mixer_group)
+   else:
+    self.curve_editor=CurveEditor(self.curve_changed,self.has_curve);page.add(self.curve_editor)
+  if self.show_curve_when_ready:self.pages.set_visible_child_name('curve')
   self.header.set_title_widget(Adw.ViewSwitcher(stack=self.pages,policy=Adw.ViewSwitcherPolicy.WIDE))
   menu=Gio.Menu();menu.append('Show SDR Test Sheet','app.show-sheet');menu.append('Open SDR Image…','app.open-image')
   reference=Gtk.MenuButton(icon_name='image-x-generic-symbolic',menu_model=menu,tooltip_text='Show SDR comparison images on all displays')
@@ -138,20 +143,24 @@ class Live(Adw.Application):
   if self.target is not None and (self.pending or self.dirty):self.apply()
   monitor=self.monitors[index];target=tuple(monitor['spec'])
   if target not in self.originals:
-   self.originals[target]={key:next((e for e in self.settings.get_value(key).unpack() if tuple(e[:4])==target),None) for key in [KEY,MIXER_KEY]}
+   self.originals[target]={key:next((e for e in self.settings.get_value(key).unpack() if tuple(e[:4])==target),None) for key in [KEY,MIXER_KEY]+([CURVE_KEY] if self.has_curve else [])}
   self.target=target
-  if target in self.drafts:self.values,self.mixer_values=[list(v) for v in self.drafts[target]]
+  if target in self.drafts:
+   v,m,c=self.drafts[target];self.values=list(v);self.mixer_values=list(m);self.curve_values=list(c) if c is not None else None
   else:
    original=self.originals[target]
    try:self.values=checked(original[KEY][4]) if original[KEY] else DEFAULTS.copy()
    except ValueError:self.values=DEFAULTS.copy();self.toast.add_toast(Adw.Toast.new('Invalid saved global profile; showing neutral controls'))
    try:self.mixer_values=checked_mixer(original[MIXER_KEY][4]) if original[MIXER_KEY] else DEFAULT_MIXER.copy()
    except ValueError:self.mixer_values=DEFAULT_MIXER.copy();self.toast.add_toast(Adw.Toast.new('Invalid saved mixer profile; showing neutral controls'))
+   try:self.curve_values=checked_curve(original[CURVE_KEY][4]) if original.get(CURVE_KEY) else None
+   except ValueError:self.curve_values=None;self.toast.add_toast(Adw.Toast.new('Invalid brightness curve; custom curve disabled'))
+  self.curve_editor.set_values(self.curve_values)
   self.syncing=True
   for adjustment,value in zip(self.controls,self.values):adjustment.set_value(value)
   for adjustment,value in zip(self.mixer_controls,self.mixer_values):adjustment.set_value(value)
   self.syncing=False
-  self.global_group.set_sensitive(monitor['hdr']);self.mixer_group.set_sensitive(monitor['hdr'])
+  self.global_group.set_sensitive(monitor['hdr']);self.mixer_group.set_sensitive(monitor['hdr']);self.curve_editor.set_sensitive(monitor['hdr'])
   self.status.set_label('Live · '+monitor['label'] if monitor['hdr'] else 'Enable HDR on this display to use SDR appearance grading')
 
  def changed(self,adjustment,index):
@@ -161,6 +170,10 @@ class Live(Adw.Application):
  def mixer_changed(self,adjustment,index):
   if self.syncing or self.target is None:return
   self.mixer_values[index]=adjustment.get_value();self.queue_apply()
+
+ def curve_changed(self,values):
+  if self.syncing or self.target is None:return
+  self.curve_values=values;self.queue_apply()
 
  def queue_apply(self):
   self.dirty=True;self.kept.discard(self.target);self.status.set_label('Applying…')
@@ -176,9 +189,11 @@ class Live(Adw.Application):
   self.last_apply_ok=False
   if self.target is None:return False
   try:
-   values=checked(self.values);mixer=checked_mixer(self.mixer_values)
-   self.write(KEY,self.target,(*self.target,values));self.write(MIXER_KEY,self.target,(*self.target,mixer));self.settings.apply()
-   self.last_apply_ok=True;self.dirty=False;self.drafts[self.target]=(values,mixer);self.status.set_label('Live · '+self.target[2])
+   values=checked(self.values);mixer=checked_mixer(self.mixer_values);curve=checked_curve(self.curve_values)
+   self.write(KEY,self.target,(*self.target,values));self.write(MIXER_KEY,self.target,(*self.target,mixer))
+   if self.has_curve:self.write(CURVE_KEY,self.target,(*self.target,curve) if curve is not None else None)
+   self.settings.apply()
+   self.last_apply_ok=True;self.dirty=False;self.drafts[self.target]=(values,mixer,curve);self.status.set_label('Live · '+self.target[2])
   except (ValueError,RuntimeError,GLib.Error) as error:self.settings.revert();self.status.set_label(str(error))
   return False
 
@@ -194,8 +209,8 @@ class Live(Adw.Application):
   if self.saving:return
   self.apply()
   if not self.last_apply_ok:return
-  snapshot={t:(v.copy(),m.copy()) for t,(v,m) in self.drafts.items()}
-  data={'version':1,'profiles':[{'monitor':list(t),'values':v,'mixer':m} for t,(v,m) in snapshot.items()]}
+  snapshot={t:(v.copy(),m.copy(),c.copy() if c is not None else None) for t,(v,m,c) in self.drafts.items()}
+  data={'version':1,'profiles':[{'monitor':list(t),'values':v,'mixer':m,'brightness_curve':c} for t,(v,m,c) in snapshot.items()]}
   if self.saving:return
   self.saving=True;self.status.set_label('Saving profiles…')
   def write_file():
@@ -315,7 +330,8 @@ class Live(Adw.Application):
     if target in self.drafts and target not in self.kept:
      for key,entry in original.items():
       current=next((e for e in self.settings.get_value(key).unpack() if tuple(e[:4])==target),None)
-      expected=(*target,self.drafts[target][0 if key==KEY else 1])
+      values=self.drafts[target][[KEY,MIXER_KEY,CURVE_KEY].index(key)]
+      expected=(*target,values) if values is not None else None
       if current==expected:
        try:self.write(key,target,entry)
        except (GLib.Error,RuntimeError):pass
